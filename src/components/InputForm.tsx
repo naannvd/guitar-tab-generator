@@ -1,16 +1,45 @@
 'use client';
 
 import { useState, ChangeEvent } from 'react';
+import { validateAudioFile } from '@/lib/audioValidation';
+import { loadAudioFile, AudioData } from '@/lib/audioLoader';
 
 export default function InputForm() {
   const [url, setUrl] = useState('');
   const [startTime, setStartTime] = useState('0:00');
   const [endTime, setEndTime] = useState('0:30');
   const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [audioData, setAudioData] = useState<AudioData | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    // Clear previous state
+    setError(null);
+    setAudioData(null);
+    setFile(null);
+
     if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+      const selectedFile = e.target.files[0];
+      setFile(selectedFile);
+
+      // Validate file format
+      const validationResult = validateAudioFile(selectedFile);
+      if (!validationResult.valid) {
+        setError(validationResult.error || 'Invalid audio file');
+        return;
+      }
+
+      // Load and decode audio file
+      setIsLoading(true);
+      try {
+        const data = await loadAudioFile(selectedFile);
+        setAudioData(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load audio file');
+      } finally {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -96,9 +125,19 @@ export default function InputForm() {
               onChange={handleFileChange}
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-gray-600 dark:file:text-gray-200"
             />
-            {file && (
-              <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                Selected: {file.name}
+            {error && (
+              <p className="mt-2 text-sm text-red-600 dark:text-red-400">
+                {error}
+              </p>
+            )}
+            {isLoading && (
+              <p className="mt-2 text-sm text-blue-600 dark:text-blue-400">
+                Loading audio...
+              </p>
+            )}
+            {audioData && !isLoading && (
+              <p className="mt-2 text-sm text-green-600 dark:text-green-400">
+                Audio loaded: {audioData.duration.toFixed(1)}s
               </p>
             )}
           </div>
