@@ -58,6 +58,13 @@ Plans:
 4. System extracts audio segment from YouTube within specified time range
 5. User receives confirmation when audio is ready for processing
 
+**Plans:** 3 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — File upload processing with format validation (INPUT-03, INPUT-04, INPUT-05)
+- [ ] 02-02-PLAN.md — YouTube audio extraction with time range support (INPUT-01, INPUT-02, PROC-01)
+- [ ] 02-03-PLAN.md — Integration of both input paths with submit workflow
+
 **Status:** Pending
 
 ---
@@ -141,4 +148,4 @@ Plans:
 ---
 
 *Roadmap created: 2026-01-30*
-*Last updated: 2026-01-30*
+*Last updated: 2026-01-31*
