@@ -29,9 +29,11 @@ This roadmap delivers an offline web application that converts audio to guitar t
 **Plans:** 1 plan
 
 Plans:
-- [ ] 01-01-PLAN.md — Initialize Next.js project with Tailwind, install audio processing library, create input form UI shell
+- [x] 01-01-PLAN.md — Initialize Next.js project with Tailwind, install audio processing library, create input form UI shell
 
-**Status:** Planned
+**Completed:** 2026-01-30
+
+**Status:** Complete
 
 ---
 
@@ -117,7 +119,7 @@ Plans:
 
 | Phase | Status | Requirements | Success Criteria Met |
 |-------|--------|--------------|----------------------|
-| 1 - Setup | Planned | Infrastructure | 0/4 |
+| 1 - Setup | Complete | Infrastructure | 4/4 |
 | 2 - Audio Input | Pending | 6 requirements | 0/5 |
 | 3 - Processing & Generation | Pending | 8 requirements | 0/5 |
 | 4 - Output & UX | Pending | 7 requirements | 0/5 |
