@@ -3,6 +3,9 @@
 import { useState, ChangeEvent } from 'react';
 import { validateAudioFile } from '@/lib/audioValidation';
 import { loadAudioFile, AudioData } from '@/lib/audioLoader';
+import { processYouTubeInput, ProcessedAudio } from '@/lib/audioProcessor';
+import { isValidYoutubeUrl } from '@/lib/youtubeExtractor';
+import { validateTimeRange } from '@/lib/timeUtils';
 
 export default function InputForm() {
   const [url, setUrl] = useState('');
@@ -12,12 +15,17 @@ export default function InputForm() {
   const [error, setError] = useState<string | null>(null);
   const [audioData, setAudioData] = useState<AudioData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [processedAudio, setProcessedAudio] = useState<ProcessedAudio | null>(null);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [statusMessage, setStatusMessage] = useState<string>('');
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     // Clear previous state
     setError(null);
     setAudioData(null);
     setFile(null);
+    setProcessedAudio(null);
+    setStatus('idle');
 
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0];
@@ -43,9 +51,48 @@ export default function InputForm() {
     }
   };
 
+  // Compute form validity for submit button
+  const hasValidYouTubeInput = url && isValidYoutubeUrl(url) &&
+    validateTimeRange(startTime, endTime).valid;
+  const hasValidFileInput = audioData !== null;
+  const isProcessing = status === 'loading';
+  const canSubmit = (hasValidYouTubeInput || hasValidFileInput) && !isProcessing;
+
+  // Handle form submission
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setStatus('loading');
+    setProcessedAudio(null);
+    setError(null);
+
+    try {
+      if (audioData) {
+        // File path - already loaded, just wrap it
+        setProcessedAudio({
+          source: 'file',
+          channelData: audioData.channelData,
+          sampleRate: audioData.sampleRate,
+          duration: audioData.duration
+        });
+        setStatus('ready');
+        setStatusMessage(`Audio ready: ${audioData.duration.toFixed(1)}s from file`);
+      } else if (url && hasValidYouTubeInput) {
+        // YouTube path
+        setStatusMessage('Extracting audio from YouTube...');
+        const processed = await processYouTubeInput(url, startTime, endTime);
+        setProcessedAudio(processed);
+        setStatus('ready');
+        setStatusMessage(`Audio ready: ${processed.duration.toFixed(1)}s from YouTube`);
+      }
+    } catch (err) {
+      setStatus('error');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to process audio');
+    }
+  }
+
   return (
     <div className="max-w-2xl mx-auto bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8">
-      <form className="space-y-8">
+      <form onSubmit={handleSubmit} className="space-y-8">
         {/* YouTube URL Section */}
         <div className="space-y-4">
           <h2 className="text-xl font-semibold text-gray-800 dark:text-gray-100">
@@ -143,18 +190,33 @@ export default function InputForm() {
           </div>
         </div>
 
+        {/* Mutual exclusivity hint */}
+        {url && file && (
+          <p className="text-sm text-amber-600 dark:text-amber-400 text-center">
+            Both inputs provided. YouTube URL will be used. Clear URL to use uploaded file.
+          </p>
+        )}
+
         {/* Submit Button */}
         <div className="pt-4">
           <button
-            type="button"
-            disabled
+            type="submit"
+            disabled={!canSubmit || isProcessing}
             className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-semibold py-3 px-6 rounded-md transition-colors duration-200"
           >
-            Generate Tabs
+            {isProcessing ? 'Processing...' : 'Generate Tabs'}
           </button>
-          <p className="mt-2 text-sm text-center text-gray-500 dark:text-gray-400">
-            Tab generation functionality coming in Phase 2
-          </p>
+
+          {/* Status display */}
+          {status !== 'idle' && (
+            <div className={`mt-4 p-3 rounded-md ${
+              status === 'ready' ? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200' :
+              status === 'error' ? 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200' :
+              'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200'
+            }`}>
+              {statusMessage}
+            </div>
+          )}
         </div>
       </form>
     </div>
