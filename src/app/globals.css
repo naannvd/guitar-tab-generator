@@ -3,25 +3,163 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --background: #FDFCFB;
+  --foreground: #1A1A1A;
+  --accent: #B08D57;
+  --accent-soft: #F4F1EE;
+  --border: #E8E4E1;
+  --card: #FFFFFF;
 }
 
 body {
+  background-color: var(--background);
   color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-outfit), sans-serif;
+  overflow-x: hidden;
+  line-height: 1.6;
+}
+
+@layer base {
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    line-height: 1.1;
+  }
 }
 
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  .paper-shadow {
+    box-shadow: 0 10px 40px -12px rgba(0, 0, 0, 0.08), 0 0 1px rgba(0, 0, 0, 0.05);
+  }
+
+  .premium-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .field-input {
+    width: 100%;
+    background-color: #F9F8F7;
+    border: 1px solid #E8E4E1;
+    padding-top: 0.875rem;
+    padding-bottom: 0.875rem;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+    font-size: 0.875rem;
+    border-radius: 0.75rem;
+    outline: none;
+    transition: all 0.3s ease;
+  }
+
+  .field-input:focus {
+    border-color: #B08D57;
+    background-color: #FFFFFF;
+    box-shadow: 0 0 0 4px rgba(176, 141, 87, 0.08);
+  }
+
+  .accent-button {
+    background-color: #1A1A1A;
+    color: #FFFFFF;
+    padding-left: 3rem;
+    padding-right: 3rem;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+    border-radius: 1rem;
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    font-size: 0.75rem;
+    transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .accent-button:hover:not(:disabled) {
+    background-color: #B08D57;
+    transform: translateY(-2px);
+    box-shadow: 0 20px 30px -10px rgba(176, 141, 87, 0.3);
+  }
+
+  .accent-button:disabled {
+    opacity: 0.15;
+    cursor: not-allowed;
+    filter: grayscale(1);
+    transform: none;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: var(--accent-soft);
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--accent);
+    border-radius: 10px;
+  }
+}
+
+.animate-reveal {
+  opacity: 0;
+  animation: reveal 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Fretboard active note pulsing ring */
+@keyframes notePulse {
+  0% {
+    opacity: 1;
+    r: 11;
+  }
+
+  100% {
+    opacity: 0;
+    r: 16;
+  }
+}
+
+.note-pulse {
+  animation: notePulse 0.8s ease-out infinite;
+}
+
+/* ASCII tab active note highlight */
+.note-active {
+  background-color: rgba(176, 141, 87, 0.25);
+  color: #B08D57;
+  font-weight: 800;
+  border-radius: 2px;
+}
+
+@media print {
+
+  .accent-button,
+  .no-print {
+    display: none !important;
+  }
+
+  .premium-card {
+    box-shadow: none !important;
+    border: 1px solid #E8E4E1 !important;
   }
 }
