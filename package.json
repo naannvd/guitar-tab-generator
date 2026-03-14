@@ -14,8 +14,11 @@
   "license": "ISC",
   "dependencies": {
     "@distube/ytdl-core": "^4.16.12",
+    "@next/swc-win32-x64-msvc": "^16.1.6",
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "lightningcss": "^1.32.0",
     "next": "^16.1.6",
-    "pitchfinder": "^2.3.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   },
@@ -29,6 +32,6 @@
     "eslint-config-next": "^16.1.6",
     "postcss": "^8.5.6",
     "tailwindcss": "^4.1.18",
-    "typescript": "^5.9.3"
+    "typescript": "5.9.3"
   }
 }

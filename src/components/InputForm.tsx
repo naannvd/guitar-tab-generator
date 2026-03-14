@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, ChangeEvent } from 'react';
 import { validateAudioFile } from '@/lib/audioValidation';
 import { loadAudioFile, AudioData } from '@/lib/audioLoader';
-import { processYouTubeInput, ProcessedAudio } from '@/lib/audioProcessor';
+import { processYouTubeInput } from '@/lib/audioProcessor';
 import { isValidYoutubeUrl } from '@/lib/youtubeExtractor';
 import { validateTimeRange } from '@/lib/timeUtils';
 import { generateTabs, TabData } from '@/lib/tabGenerator';
@@ -22,6 +22,7 @@ export default function InputForm() {
   const [tabData, setTabData] = useState<TabData | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [progress, setProgress] = useState<number>(0);
 
   // Playback state
   const [activeNoteIndex, setActiveNoteIndex] = useState<number | null>(null);
@@ -138,31 +139,31 @@ export default function InputForm() {
     setError(null);
 
     try {
-      let audioToProcess: ProcessedAudio | null = null;
+      let bufferToProcess: AudioBuffer | null = null;
 
       if (audioData) {
-        audioToProcess = {
-          source: 'file',
-          channelData: audioData.channelData,
-          sampleRate: audioData.sampleRate,
-          duration: audioData.duration
-        };
+        bufferToProcess = audioData.buffer;
       } else if (url && hasValidYouTubeInput) {
-        setStatusMessage('Establishing Neural Sink...');
-        audioToProcess = await processYouTubeInput(url, startTime, endTime);
+        setStatusMessage('Loading audio...');
+        const processed = await processYouTubeInput(url, startTime, endTime);
+        bufferToProcess = processed.audioBuffer;
       }
 
-      if (audioToProcess) {
-        setStatusMessage('Applying Advanced Pitch Conditioning...');
-        const generated = await generateTabs(audioToProcess.channelData, audioToProcess.sampleRate);
+      if (bufferToProcess) {
+        setStatusMessage('Loading ML model...');
+        setProgress(0);
+        const generated = await generateTabs(bufferToProcess, (percent) => {
+          setProgress(percent);
+          setStatusMessage(`Analyzing audio... ${Math.round(percent * 100)}%`);
+        });
         setTabData(generated);
         setStatus('ready');
-        setStatusMessage('Score generation complete');
+        setStatusMessage('Tab generation complete');
       }
     } catch (err) {
       console.error('Transcription error:', err);
       setStatus('error');
-      setStatusMessage(err instanceof Error ? err.message : 'Engine processing failure');
+      setStatusMessage(err instanceof Error ? err.message : 'Processing failed');
     }
   }
 
@@ -244,7 +245,7 @@ export default function InputForm() {
                 <div className="mt-6 px-8 py-5 bg-[#F9F8F7] rounded-2xl border border-[#E8E4E1] flex items-center justify-between shadow-sm animate-reveal">
                   <div className="flex items-center gap-4">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#B08D57]" />
-                    <span className="text-[10px] font-black tracking-[0.2em] text-[#B08D57] uppercase">Aura Bridge Ready</span>
+                    <span className="text-[10px] font-black tracking-[0.2em] text-[#B08D57] uppercase">Audio Loaded</span>
                   </div>
                   <span className="text-[11px] font-mono italic text-gray-400">{audioData.duration.toFixed(1)}s</span>
                 </div>
@@ -257,12 +258,22 @@ export default function InputForm() {
               <div className="flex items-center justify-center gap-5">
                 <div className={`w-3 h-3 rounded-full ${isProcessing ? 'bg-[#B08D57] animate-pulse' : 'bg-green-500'} shadow-[0_0_15px_rgba(176,141,87,0.2)]`} />
                 <span className="text-[12px] font-black text-[#1A1A1A] tracking-[0.6em] uppercase">
-                  {isProcessing ? 'Neural Core Active' : 'System Ready'}
+                  {isProcessing ? 'Processing' : 'Ready'}
                 </span>
               </div>
               <p className="text-[11px] text-gray-400 font-medium italic tracking-wide h-4">
-                {statusMessage || 'Awaiting signal initialization parameters...'}
+                {statusMessage || 'Upload a file or paste a YouTube link to begin'}
               </p>
+              {isProcessing && progress > 0 && (
+                <div className="w-full max-w-xs mx-auto mt-4">
+                  <div className="h-1.5 bg-[#E8E4E1] rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#B08D57] rounded-full transition-all duration-300"
+                      style={{ width: `${Math.round(progress * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <button
@@ -273,11 +284,11 @@ export default function InputForm() {
               {isProcessing ? (
                 <span className="flex items-center gap-5">
                   <svg className="animate-spin h-6 w-6 text-white" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                  Processing Neural Path...
+                  Processing...
                 </span>
-              ) : 'Start Neural Transcription'}
+              ) : 'Generate Tabs'}
             </button>
-            <p className="text-[10px] text-gray-300 uppercase tracking-[0.2em] max-w-sm text-center leading-relaxed">Neural analysis optimized for single-source lead guitar. Polished high-resolution output.</p>
+            <p className="text-[10px] text-gray-300 uppercase tracking-[0.2em] max-w-sm text-center leading-relaxed">Optimized for monophonic lead guitar. Best results with clean, isolated audio.</p>
           </div>
 
           {error && (

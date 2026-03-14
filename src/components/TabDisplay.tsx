@@ -32,21 +32,32 @@ export default function TabDisplay({ tabData, activeNoteIndex = null }: TabDispl
             Array.from({ length: numSteps }, () => ({ char: '-', noteIndex: null }))
         );
 
-        // Build a lookup: for each note, which step index it occupies
-        const sortedNotes = [...tabData.notes].sort((a, b) => a.time - b.time);
+        // Map sorted notes back to original indices for correct active highlighting
+        const sortedWithOrigIdx = tabData.notes
+            .map((note, origIdx) => ({ note, origIdx }))
+            .sort((a, b) => a.note.time - b.note.time);
 
-        sortedNotes.forEach((note, noteIdx) => {
-            const stepIdx = Math.floor(note.time / stepSize);
-            if (stepIdx < numSteps) {
-                const sIdx = note.string - 1;
-                const fretStr = note.fret.toString();
+        // Track the last occupied column per string to prevent overlap
+        const lastOccupied = new Array(6).fill(-1);
 
-                for (let j = 0; j < fretStr.length; j++) {
-                    if (stepIdx + j < numSteps) {
-                        fullGrid[sIdx][stepIdx + j] = { char: fretStr[j], noteIndex: noteIdx };
-                    }
+        sortedWithOrigIdx.forEach(({ note, origIdx }) => {
+            let stepIdx = Math.floor(note.time / stepSize);
+            if (stepIdx >= numSteps) return;
+
+            const sIdx = note.string - 1;
+            const fretStr = note.fret.toString();
+
+            // Ensure at least 1 dash gap after previous note on this string
+            const minStart = lastOccupied[sIdx] + 2;
+            if (stepIdx < minStart) stepIdx = minStart;
+            if (stepIdx >= numSteps) return;
+
+            for (let j = 0; j < fretStr.length; j++) {
+                if (stepIdx + j < numSteps) {
+                    fullGrid[sIdx][stepIdx + j] = { char: fretStr[j], noteIndex: origIdx };
                 }
             }
+            lastOccupied[sIdx] = stepIdx + fretStr.length - 1;
         });
 
         // Insert measure bars into the grid
@@ -133,7 +144,7 @@ export default function TabDisplay({ tabData, activeNoteIndex = null }: TabDispl
                     </p>
                 </div>
                 <div className="text-[10px] font-mono text-gray-400 mt-4 md:mt-0">
-                    ALGORITHM: <span className="text-[#1A1A1A]">ACF2PLUS v3.0</span>
+                    Standard Tuning &middot; E A D G B e
                 </div>
             </div>
 

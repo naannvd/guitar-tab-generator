@@ -8,6 +8,7 @@ import { validateTimeRange, parseTimeToSeconds } from './timeUtils';
 
 export interface ProcessedAudio {
   source: 'file' | 'youtube';
+  audioBuffer: AudioBuffer;
   channelData: Float32Array;
   sampleRate: number;
   duration: number;
@@ -89,16 +90,15 @@ export async function processYouTubeInput(
   }
 
   // Slice audio buffer to requested time range
-  const slicedChannelData = sliceAudioBuffer(audioBuffer, startSeconds, endSeconds);
-
-  // Calculate actual duration of sliced audio
-  const slicedDuration = slicedChannelData.length / audioBuffer.sampleRate;
+  const slicedBuffer = sliceToAudioBuffer(audioBuffer, audioContext, startSeconds, endSeconds);
+  const slicedChannelData = slicedBuffer.getChannelData(0);
 
   return {
     source: 'youtube',
+    audioBuffer: slicedBuffer,
     channelData: slicedChannelData,
-    sampleRate: audioBuffer.sampleRate,
-    duration: slicedDuration,
+    sampleRate: slicedBuffer.sampleRate,
+    duration: slicedBuffer.duration,
     timeRange: {
       start: startSeconds,
       end: endSeconds,
@@ -107,28 +107,34 @@ export async function processYouTubeInput(
 }
 
 /**
- * Slices an AudioBuffer to extract a specific time range
- *
- * @param buffer - AudioBuffer to slice
- * @param startSeconds - Start time in seconds
- * @param endSeconds - End time in seconds
- * @returns Float32Array containing only the selected samples
+ * Slices an AudioBuffer to extract a specific time range,
+ * returning a new AudioBuffer (needed by Basic Pitch ML model).
  */
-function sliceAudioBuffer(
+function sliceToAudioBuffer(
   buffer: AudioBuffer,
+  audioContext: AudioContext,
   startSeconds: number,
-  endSeconds: number
-): Float32Array {
+  endSeconds: number,
+): AudioBuffer {
   const sampleRate = buffer.sampleRate;
-
-  // Calculate sample indices
   const startSample = Math.floor(startSeconds * sampleRate);
-  const endSample = Math.floor(endSeconds * sampleRate);
+  const endSample = Math.min(
+    Math.floor(endSeconds * sampleRate),
+    buffer.length,
+  );
+  const length = endSample - startSample;
 
-  // Ensure we don't exceed buffer length
-  const actualEndSample = Math.min(endSample, buffer.length);
+  const sliced = audioContext.createBuffer(
+    buffer.numberOfChannels,
+    length,
+    sampleRate,
+  );
 
-  // Get first channel data and slice it
-  const channelData = buffer.getChannelData(0);
-  return channelData.slice(startSample, actualEndSample);
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const source = buffer.getChannelData(ch);
+    const dest = sliced.getChannelData(ch);
+    dest.set(source.subarray(startSample, endSample));
+  }
+
+  return sliced;
 }

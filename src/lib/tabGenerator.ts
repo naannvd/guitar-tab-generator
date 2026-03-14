@@ -1,234 +1,243 @@
-import { ACF2PLUS } from 'pitchfinder';
+import { getBasicPitchModel } from './basicPitchModel';
+import {
+  outputToNotesPoly,
+  addPitchBendsToNoteEvents,
+  noteFramesToTime,
+  type NoteEventTime,
+} from '@spotify/basic-pitch';
 
 export interface TabNote {
-    time: number;
-    string: number; // 1-6 (1 is high E, 6 is low E)
-    fret: number;
-    noteName: string;
-    midi: number;
-    frequency: number;
-    velocity: number; // normalized 0-1
+  time: number;
+  string: number; // 1-6 (1 = high E, 6 = low E)
+  fret: number; // 0-22
+  noteName: string;
+  midi: number;
+  frequency: number;
+  velocity: number; // 0-1 normalized
+  duration: number; // seconds
 }
 
 export interface TabData {
-    notes: TabNote[];
-    sampleRate: number;
-    duration: number;
+  notes: TabNote[];
+  sampleRate: number;
+  duration: number;
 }
 
-export function frequencyToMidi(frequency: number, tuningOffset = 0): number {
-    return Math.round(12 * Math.log2(frequency / 440) + 69 - tuningOffset);
-}
+const NOTE_NAMES = [
+  'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B',
+];
 
-const STRING_BASE_NOTES = [40, 45, 50, 55, 59, 64];
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// Open string MIDI notes: string 1 (high E) -> string 6 (low E)
+const STRING_MIDI = [64, 59, 55, 50, 45, 40];
+
+// Guitar frequency range: E2 (~82 Hz) to D6 (~1175 Hz)
+const GUITAR_MIN_HZ = 82;
+const GUITAR_MAX_HZ = 1175;
+
+export function frequencyToMidi(frequency: number): number {
+  return Math.round(12 * Math.log2(frequency / 440) + 69);
+}
 
 export function getNoteName(midi: number): string {
-    const name = NOTE_NAMES[midi % 12];
-    const octave = Math.floor(midi / 12) - 1;
-    return `${name}${octave}`;
+  return `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
 }
 
-function getRMS(chunk: Float32Array): number {
-    let sum = 0;
-    for (let i = 0; i < chunk.length; i++) {
-        sum += chunk[i] * chunk[i];
+function getBestPlacement(
+  midi: number,
+  prevString: number,
+  prevFret: number,
+): { string: number; fret: number } {
+  let best: { string: number; fret: number } | null = null;
+  let bestCost = Infinity;
+
+  for (let s = 0; s < 6; s++) {
+    const fret = midi - STRING_MIDI[s];
+    if (fret < 0 || fret > 22) continue;
+
+    let cost: number;
+    if (prevString > 0) {
+      cost = Math.abs(fret - prevFret) + Math.abs(s + 1 - prevString) * 3;
+    } else {
+      cost = fret;
     }
-    return Math.sqrt(sum / chunk.length);
+
+    if (cost < bestCost || (cost === bestCost && best && fret < best.fret)) {
+      bestCost = cost;
+      best = { string: s + 1, fret };
+    }
+  }
+
+  return best || { string: 0, fret: -1 };
+}
+
+const BASIC_PITCH_SAMPLE_RATE = 22050;
+
+async function resampleBuffer(buffer: AudioBuffer): Promise<AudioBuffer> {
+  // Always resample through OfflineAudioContext to ensure mono + correct sample rate
+  // (skipping this for matching sample rate would pass stereo buffers to BasicPitch, which crashes)
+  const duration = buffer.duration;
+  const targetLength = Math.ceil(duration * BASIC_PITCH_SAMPLE_RATE);
+  const offlineCtx = new OfflineAudioContext(1, targetLength, BASIC_PITCH_SAMPLE_RATE);
+  const source = offlineCtx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(offlineCtx.destination);
+  source.start(0);
+  return offlineCtx.startRendering();
 }
 
 /**
- * Physically realistic string placement.
- * Minimizes hand movement (fret distance + string distance to previous note),
- * with lower-fret preference as tiebreaker.
+ * Thin polyphonic output to at most `maxSimultaneous` notes per time window.
+ * Keeps the loudest notes when multiple overlap.
  */
-function getBestPlacement(midi: number, prevString: number, prevFret: number): { string: number; fret: number } {
-    const placements: { string: number; fret: number }[] = [];
+function thinNotes(
+  notes: NoteEventTime[],
+  maxSimultaneous: number,
+  minGapSeconds: number,
+): NoteEventTime[] {
+  if (notes.length === 0) return notes;
 
-    for (let i = 0; i < 6; i++) {
-        const baseMidi = STRING_BASE_NOTES[i];
-        const fret = midi - baseMidi;
-        if (fret >= 0 && fret <= 22) {
-            placements.push({ string: 6 - i, fret });
-        }
+  // Sort by time, then by amplitude descending
+  const sorted = [...notes].sort((a, b) =>
+    a.startTimeSeconds - b.startTimeSeconds || b.amplitude - a.amplitude
+  );
+
+  const kept: NoteEventTime[] = [];
+
+  for (const note of sorted) {
+    // Count how many already-kept notes overlap this one's time window
+    const windowStart = note.startTimeSeconds - minGapSeconds;
+    const windowEnd = note.startTimeSeconds + minGapSeconds;
+
+    let overlapping = 0;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const k = kept[i];
+      if (k.startTimeSeconds < windowStart) break;
+      if (k.startTimeSeconds <= windowEnd) overlapping++;
     }
 
-    if (placements.length === 0) return { string: 0, fret: -1 };
-
-    return placements.sort((a, b) => {
-        if (prevString !== 0) {
-            const costA = Math.abs(a.fret - prevFret) + Math.abs(a.string - prevString) * 3;
-            const costB = Math.abs(b.fret - prevFret) + Math.abs(b.string - prevString) * 3;
-            if (costA !== costB) return costA - costB;
-        }
-        // Tiebreaker: prefer lower fret positions
-        return a.fret - b.fret;
-    })[0];
-}
-
-function estimateTuningOffset(frequencies: number[]): number {
-    if (frequencies.length === 0) return 0;
-    const offsets = frequencies.map(f => {
-        const midiRaw = 12 * Math.log2(f / 440) + 69;
-        return midiRaw - Math.round(midiRaw);
-    });
-    offsets.sort((a, b) => a - b);
-    return offsets[Math.floor(offsets.length / 2)];
-}
-
-/**
- * Corrects octave errors from ACF2PLUS harmonic confusion.
- * When detected frequency > 330Hz and halving it gives a valid guitar
- * fundamental in the open-string range (MIDI 40-64), prefer the lower octave.
- */
-function correctHarmonics(freq: number, tuningOffset: number): number {
-    if (freq <= 330) return freq;
-    const halfFreq = freq / 2;
-    if (halfFreq < 75) return freq;
-    const halfMidi = frequencyToMidi(halfFreq, tuningOffset);
-    if (halfMidi >= 40 && halfMidi <= 64) {
-        return halfFreq;
+    if (overlapping < maxSimultaneous) {
+      kept.push(note);
     }
-    return freq;
+  }
+
+  return kept.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
 }
 
 export async function generateTabs(
-    channelData: Float32Array,
-    sampleRate: number,
-    windowSize = 2048,
-    hopSize = 256
+  audioBuffer: AudioBuffer,
+  onProgress?: (percent: number) => void,
 ): Promise<TabData> {
-    const detectPitch = ACF2PLUS({ sampleRate });
+  const basicPitch = await getBasicPitchModel();
+  const resampled = await resampleBuffer(audioBuffer);
 
-    const snapshots: { freq: number; time: number; energy: number }[] = [];
-    const duration = channelData.length / sampleRate;
+  const allFrames: number[][] = [];
+  const allOnsets: number[][] = [];
+  const allContours: number[][] = [];
 
-    // Calculate adaptive noise floor
-    const energies = [];
-    for (let i = 0; i < channelData.length - windowSize; i += sampleRate / 20) {
-        energies.push(getRMS(channelData.slice(i, i + windowSize)));
+  await basicPitch.evaluateModel(
+    resampled,
+    (frames, onsets, contours) => {
+      allFrames.push(...frames);
+      allOnsets.push(...onsets);
+      allContours.push(...contours);
+    },
+    (percent) => {
+      onProgress?.(percent);
+    },
+  );
+
+  // --- Diagnostics ---
+  const maxFrame = allFrames.reduce((m, row) => Math.max(m, ...row), 0);
+  const maxOnset = allOnsets.reduce((m, row) => Math.max(m, ...row), 0);
+  const activeFrames = allFrames.filter(row => row.some(v => v > 0.1)).length;
+  console.log(`[BP] Model output: ${allFrames.length} frames, ${activeFrames} active (>0.1)`);
+  console.log(`[BP] Max activations — frame: ${maxFrame.toFixed(3)}, onset: ${maxOnset.toFixed(3)}`);
+  console.log(`[BP] Resampled: ${resampled.sampleRate}Hz, ${resampled.duration.toFixed(1)}s, ${resampled.length} samples`);
+
+  // Check if resampled audio has actual signal
+  const chanData = resampled.getChannelData(0);
+  let rmsSum = 0;
+  for (let i = 0; i < chanData.length; i++) rmsSum += chanData[i] * chanData[i];
+  const rms = Math.sqrt(rmsSum / chanData.length);
+  console.log(`[BP] Audio RMS: ${rms.toFixed(4)} (should be >0.01 for audible signal)`);
+
+  // Tuned thresholds + guitar frequency constraints
+  const noteEvents = outputToNotesPoly(
+    allFrames, allOnsets,
+    0.3,    // onsetThresh
+    0.15,   // frameThresh
+    8,      // minNoteLen
+    true,   // inferOnsets
+    GUITAR_MAX_HZ,  // maxFreq
+    GUITAR_MIN_HZ,  // minFreq
+    true,   // melodiaTrick
+    11,     // energyTolerance
+  );
+  console.log(`[BP] Raw noteEvents: ${noteEvents.length}`);
+
+  const withBends = addPitchBendsToNoteEvents(allContours, noteEvents);
+  const timedNotes = noteFramesToTime(withBends);
+  console.log(`[BP] After timing: ${timedNotes.length}`);
+
+  // Filter to guitar MIDI range
+  const guitarNotes = timedNotes.filter(
+    (n) => n.pitchMidi >= 40 && n.pitchMidi <= 86,
+  );
+  console.log(`[BP] After guitar filter (40-86): ${guitarNotes.length}`);
+
+  // Thin to max 3 simultaneous notes with 50ms minimum gap
+  const thinned = thinNotes(guitarNotes, 3, 0.05);
+  console.log(`[BP] After thinning: ${thinned.length}`);
+
+  // Dump first 10 detected notes
+  console.log(`[BP] First 10 notes:`,
+    thinned.slice(0, 10).map(n =>
+      `t=${n.startTimeSeconds.toFixed(2)}s midi=${n.pitchMidi} amp=${n.amplitude.toFixed(3)} dur=${n.durationSeconds.toFixed(2)}s`
+    )
+  );
+
+  let prevString = 0;
+  let prevFret = 0;
+  const notes: TabNote[] = [];
+
+  for (const n of thinned) {
+    const { string, fret } = getBestPlacement(n.pitchMidi, prevString, prevFret);
+    if (string === 0) continue;
+
+    notes.push({
+      time: n.startTimeSeconds,
+      string,
+      fret,
+      noteName: getNoteName(n.pitchMidi),
+      midi: n.pitchMidi,
+      frequency: 440 * Math.pow(2, (n.pitchMidi - 69) / 12),
+      velocity: n.amplitude,
+      duration: n.durationSeconds,
+    });
+
+    prevString = string;
+    prevFret = fret;
+  }
+
+  // Sort by time
+  notes.sort((a, b) => a.time - b.time);
+
+  // Normalize velocity to 0-1
+  if (notes.length > 0) {
+    let maxVel = 0;
+    for (const n of notes) {
+      if (n.velocity > maxVel) maxVel = n.velocity;
     }
-    energies.sort((a, b) => a - b);
-    const noiseFloor = energies[Math.floor(energies.length * 0.15)] || 0.002;
-    const minEnergy = Math.max(0.004, noiseFloor * 1.5);
-
-    // Initial pass - expanded frequency range covers full guitar (E2=82Hz to E6~1318Hz)
-    const validFreqs: number[] = [];
-    for (let i = 0; i < channelData.length - windowSize; i += hopSize) {
-        const chunk = channelData.slice(i, i + windowSize);
-        const energy = getRMS(chunk);
-
-        if (energy < minEnergy) {
-            snapshots.push({ freq: 0, time: i / sampleRate, energy });
-            continue;
-        }
-
-        const frequency = detectPitch(chunk);
-
-        if (frequency && frequency > 75 && frequency < 1400) {
-            snapshots.push({ freq: frequency, time: i / sampleRate, energy });
-            validFreqs.push(frequency);
-        } else {
-            snapshots.push({ freq: 0, time: i / sampleRate, energy });
-        }
+    if (maxVel > 0) {
+      for (const n of notes) {
+        n.velocity /= maxVel;
+      }
     }
+  }
 
-    const tuningOffset = estimateTuningOffset(validFreqs);
-
-    // 3-point median filter (preserves fast passages better than 5-point)
-    const filtered: typeof snapshots = [];
-    for (let i = 1; i < snapshots.length - 1; i++) {
-        const windowFreqs = [snapshots[i - 1], snapshots[i], snapshots[i + 1]]
-            .map(s => s.freq).sort((a, b) => a - b);
-
-        filtered.push({
-            freq: windowFreqs[1],
-            time: snapshots[i].time,
-            energy: snapshots[i].energy
-        });
-    }
-
-    const notes: TabNote[] = [];
-    let curString = 0;
-    let curFret = 0;
-    let lastEnergy = 0;
-    let prevPrevEnergy = 0; // for dip/recovery detection
-
-    for (let i = 0; i < filtered.length; i++) {
-        const item = filtered[i];
-        if (item.freq === 0) {
-            prevPrevEnergy = lastEnergy;
-            lastEnergy = 0;
-            continue;
-        }
-
-        // Apply harmonic correction before MIDI conversion
-        const correctedFreq = correctHarmonics(item.freq, tuningOffset);
-        const midi = frequencyToMidi(correctedFreq, tuningOffset);
-
-        // Guitar range validation: reject notes outside physical guitar range
-        if (midi < 40 || midi > 88) {
-            prevPrevEnergy = lastEnergy;
-            lastEnergy = item.energy;
-            continue;
-        }
-
-        const { string, fret } = getBestPlacement(midi, curString, curFret);
-
-        // Onset detection: energy increase OR dip-recovery pattern
-        const energyIncrease = lastEnergy > 0 && item.energy > lastEnergy * 1.12;
-        const dipRecovery = prevPrevEnergy > 0 && lastEnergy < prevPrevEnergy * 0.85 && item.energy > lastEnergy * 1.05;
-        const isOnset = energyIncrease || dipRecovery;
-
-        if (string > 0) {
-            const lastNote = notes[notes.length - 1];
-
-            if (lastNote && !isOnset) {
-                const isSameNote = lastNote.midi === midi;
-                const isCloseTime = (item.time - lastNote.time) < 0.04;
-
-                if (isSameNote && isCloseTime) {
-                    if (item.energy > lastNote.velocity) lastNote.velocity = item.energy;
-                    prevPrevEnergy = lastEnergy;
-                    lastEnergy = item.energy;
-                    continue;
-                }
-            }
-
-            notes.push({
-                time: item.time,
-                string,
-                fret,
-                noteName: getNoteName(midi),
-                midi,
-                frequency: correctedFreq,
-                velocity: item.energy // raw; normalized below
-            });
-
-            curString = string;
-            curFret = fret;
-        }
-
-        prevPrevEnergy = lastEnergy;
-        lastEnergy = item.energy;
-    }
-
-    // Normalize velocity to 0-1 range
-    if (notes.length > 0) {
-        let maxVel = 0;
-        for (const n of notes) {
-            if (n.velocity > maxVel) maxVel = n.velocity;
-        }
-        if (maxVel > 0) {
-            for (const n of notes) {
-                n.velocity = n.velocity / maxVel;
-            }
-        }
-    }
-
-    return {
-        notes,
-        sampleRate,
-        duration
-    };
+  return {
+    notes,
+    sampleRate: audioBuffer.sampleRate,
+    duration: audioBuffer.duration,
+  };
 }

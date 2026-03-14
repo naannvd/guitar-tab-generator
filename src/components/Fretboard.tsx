@@ -159,7 +159,7 @@ export default function Fretboard({ notes, activeNoteIndex }: FretboardProps) {
                                 cy={cy}
                                 r="8"
                                 fill="#B08D57"
-                                opacity={isActive ? 1 : 0.7}
+                                opacity={isActive ? 1 : 0.35}
                             />
                             {isActive && (
                                 <circle
